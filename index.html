@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#151a19">
+<title>歌帖</title>
+<meta name="claude:search" content="短歌を作るためのメモアプリ。言葉ごとのフォルダに観察メモ、材料、歌の案を残し、次に考える問いがアプリから出る。言葉帳、創作ノート、作歌ノート。">
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* layout: 一覧はフォルダの束。開くと「次の問い」が一番上、記録はその下 */
+:root{--bg:#f3f5f4;--card:#fff;--ink:#1d2624;--sub:#5d6a67;--line:#cbd3d0;--accent:#2b56a8;--done:#2f7d5c;--warn:#b4442c;
+--mincho:"Shippori Mincho",serif;--gothic:"Zen Kaku Gothic New",sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151a19;--card:#1e2524;--ink:#e8edeb;--sub:#9ca9a6;--line:#38423f;--accent:#8fb0f2;--done:#6cc59c;--warn:#ee8a70;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#151a19;--card:#1e2524;--ink:#e8edeb;--sub:#9ca9a6;--line:#38423f;--accent:#8fb0f2;--done:#6cc59c;--warn:#ee8a70;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 var(--gothic)}
+main{max-width:640px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(80px + env(safe-area-inset-bottom))}
+h1,h2{font-family:var(--mincho);margin:0;line-height:1.4}h1{font-size:28px;overflow-wrap:anywhere}h2{font-size:17px;margin:28px 0 8px}
+p{margin:4px 0}.sub{color:var(--sub);font-size:13px}
+input,textarea{width:100%;font:16px/1.6 var(--gothic);color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 11px}
+textarea{resize:vertical}
+button{font:700 14px var(--gothic);border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+button.link{border:0;background:none;color:var(--sub);padding:4px 6px;font-weight:400;text-decoration:underline}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>.grow{flex:1;min-width:0;width:auto}
+.folder{display:block;width:100%;text-align:left;margin-top:22px;position:relative;border-radius:0 8px 8px 8px;padding:12px 14px;font-weight:400}
+.folder .tab{position:absolute;left:-1px;bottom:100%;background:var(--card);border:1px solid var(--line);border-bottom:0;border-radius:8px 8px 0 0;padding:0 12px;font-size:12px;color:var(--accent);font-weight:700}
+.folder .done{color:var(--done)}
+.folder.empty{border-style:dashed;background:none;color:var(--sub);border-radius:8px;margin-top:12px}
+.word{font:700 19px var(--mincho);display:block;overflow-wrap:anywhere}
+.ask{border:2px solid var(--accent);background:var(--card);border-radius:10px;padding:16px;margin-top:16px}
+.ask .q{font:700 19px/1.7 var(--mincho);margin:6px 0 10px;overflow-wrap:anywhere}
+.stages{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:12px}
+.stages button{padding:6px 0;font-size:12px;color:var(--sub)}
+.stages button[aria-current="step"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.item{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.poem{font:500 17px/1.9 var(--mincho)}
+.chip{border-radius:99px;font-weight:400}
+.note{border-left:4px solid var(--warn);padding:4px 10px;margin:10px 0;font-size:13px}
+.mt{margin-top:8px}a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<p class="note" id="status">読み込み中…</p>
+<div id="app"></div>
+</main>
+<script>
+const STAGES=['観察','材料','組立','磨く','完成'];
+const TODO=['声かメモで言葉を観察する','具体的なものを集める','一度並べて一首にする','案を比べて言葉を選ぶ','寝かせて読み返す'];
+const BANK=[
+['「{w}」と聞いて、最初に目に浮かぶ場所や物は？','この言葉で、読んだ人にどんな実感を持ってほしい？','こうはしたくない、という「{w}」の使い方は？','「{w}」は触れる？ 触ると何が起きる？','この言葉の反対側にあるものは？'],
+['手で持てる物を一つ置くなら何？','少し奇妙で、場違いな物を置くなら？','その物はどう置かれている？ 並ぶ、重なる、箱の中、むき出し','今日歩いていて目に残った物は、この言葉の隣に置ける？','その場所の様子を一語で言うと何？'],
+['材料を二つ選んで並べると、間に何が足りない？','確定した言葉はどれ？ まだ仮の言葉はどれ？','この歌でやりたいことを、他人に一文で説明すると？','足りない5音や7音は、どの言葉を説明する役？','型を気にせず、一度そのまま一首にするとどうなる？'],
+['目の前に物がある感じはする？ 薄いのはどの言葉？','抽象的なデータっぽく聞こえる言葉はある？','身体の感覚がある言葉に替えるなら？','声に出すと、どこでつまずく？ それは残したい？','二つの案の違いを一言で言うと？ どちらがやりたいことに近い？'],
+['一日置いて読んで、引っかかる所はある？','この歌は、どの歌の隣に置きたい？','作りながら見つけた、次に使いたい言葉は？']];
+const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0;
+
+function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
+const say=t=>{$('status').textContent=t;$('status').hidden=!t};
+
+/* 保存:この端末の中 */
+const STORE='utacho';
+function save(){try{localStorage.setItem(STORE,JSON.stringify({words,settings}))}catch{say('保存できませんでした。端末の空き容量を確かめて、バックアップを取ってください。')}}
+function change(id,fn){const w=words[id];if(!w)return;fn(w);w.updated=Date.now();save();render()}
+
+function boot(){
+  try{const x=JSON.parse(localStorage.getItem(STORE)||'null');if(x){words=x.words||{};settings=x.settings||settings}}
+  catch{say('記録を読み込めませんでした。上書きを防ぐため、操作を止めています。');return}
+  ready=true;say('');render();
+  localStorage.removeItem('utacho-key');
+  navigator.storage?.persist?.();
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+}
+function backup(){return JSON.stringify({words,settings})}
+function restore(text){
+  let x;try{x=JSON.parse(text);if(!x.words||typeof x.words!=='object')throw 0}catch{say('読み込めませんでした。バックアップの文字を全部貼ってください。');return}
+  let n=0;for(const[id,w]of Object.entries(x.words)){
+    if(!/^w[a-z0-9]+$/.test(id)||!w||typeof w.word!=='string'||![w.parts,w.log,w.drafts].every(Array.isArray)||!BANK[w.stage])continue;
+    if(!words[id]||words[id].updated<w.updated){words[id]=w;n++}
+  }
+  if(typeof x.settings?.criteria==='string')settings.criteria=x.settings.criteria;
+  save();carry={};if($('imp'))$('imp').value='';render();say(n+'件のフォルダを読み込みました。');
+}
+function download(){
+  const a=el('a',{href:URL.createObjectURL(new Blob([backup()],{type:'application/json'})),download:'utacho-'+new Date().toISOString().slice(0,10)+'.json'});
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+async function copy(e,text){const b=e.target;try{await navigator.clipboard.writeText(text);b.textContent='コピーしました'}catch{b.textContent='コピーできませんでした'}}
+
+/* 問い */
+function answered(w){return new Set(w.log.map(l=>l.q))}
+function question(w){
+  if(w.aiQ)return w.aiQ;
+  const all=BANK[w.stage].map(q=>q.replace('{w}',w.word)),done=answered(w);
+  const rest=all.filter(q=>!done.has(q)),list=rest.length?rest:all;
+  return list[(w.skip||0)%list.length];
+}
+function readyNext(w){
+  if(w.stage===0)return w.log.length>=3&&'観察が3つたまりました。材料を集める段階へ進めそうです。';
+  if(w.stage===1)return w.parts.length>=2&&'材料が2つ以上あります。組み立てへ進めそうです。';
+  if(w.stage===2)return w.drafts.length>=1&&'一首の形ができました。磨く段階へ進めそうです。';
+  if(w.stage===3)return w.drafts.some(d=>d.mark==='○')&&'○の案があります。これで完成にできます。';
+  return false;
+}
+const context=w=>`使いたい言葉: ${w.word}\n段階: ${STAGES[w.stage]}\n材料: ${w.parts.join('、')||'なし'}\n歌の案:\n${w.drafts.map(d=>`${d.mark||''} ${d.text}`).join('\n')||'なし'}\n作者の判断基準:\n${settings.criteria}\nメモ(古い順):\n${w.log.map(l=>(l.q?'問: '+l.q+'\n':'')+l.a).join('\n').slice(-6000)||'なし'}`;
+const KINDS=[
+['質問してもらう','短歌や言い換えの案は書かず、私が自分で言葉を見つけるための問いを1つずつ出してください。'],
+['案を比べる','歌の案を、下の判断基準で比べてください。どこが効いていて、どこが引っかかるかを教えてください。書き直した歌は出さないでください。'],
+['言葉を相談する','下の相談したいことについて、言葉の響きや近い言葉を一緒に考えてください。決めるのは私なので、理由も添えてください。']];
+const prompt=(w,ask)=>`短歌の壁打ち相手をしてください。\n${KINDS[kind][1]}\n\n相談したいこと: ${ask||'おまかせ'}\n\n${context(w)}`;
+
+/* 画面 */
+function take(inputId){const t=$(inputId),v=t.value.trim();if(v){t.value='';}return v}
+function addWord(word){const id='w'+uid();words[id]={word,stage:0,sleeping:false,parts:[],log:[],drafts:[],created:Date.now(),updated:Date.now()};save();return id}
+function home(){
+  const all=Object.entries(words).sort((a,b)=>b[1].updated-a[1].updated);
+  const active=all.filter(([,w])=>!w.sleeping&&w.stage<4),sleep=all.filter(([,w])=>w.sleeping&&w.stage<4),done=all.filter(([,w])=>w.stage===4);
+  const folder=([id,w])=>el('button',{class:'folder',onclick:()=>location.hash=id},
+    el('span',{class:'tab'+(w.stage===4?' done':'')},w.stage===4?'完成':STAGES[w.stage]),
+    el('span',{class:'word'},w.word),
+    el('span',{class:'sub'},w.stage===4?([...w.drafts].reverse().find(d=>d.mark==='○')||w.drafts.at(-1))?.text||'':'次：'+question(w)));
+  return [el('h1',{},'歌帖'),
+    el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('newword');if(v)location.hash=addWord(v)}},
+      el('input',{id:'newword',class:'grow',placeholder:'見つけた言葉','aria-label':'見つけた言葉',maxlength:'80'}),el('button',{class:'primary'},'フォルダを作る')),
+    !all.length&&el('p',{class:'sub mt'},'言葉を一つ入れると、その言葉のフォルダができます。'),
+    el('h2',{},`進行中 ${active.length}`),
+    el('p',{class:'sub'},active.length<3?'あと'+(3-active.length)+'つ持てます。詰まったら別の言葉へ。':active.length>3?'多めです。いくつか寝かせると集中できます。':'ちょうど3つです。'),
+    ...active.map(folder),
+    ...Array.from({length:Math.max(0,3-active.length)},()=>el('button',{class:'folder empty',onclick:()=>$('newword').focus()},'空き：歩いて見つけた言葉を入れる')),
+    sleep.length>0&&el('h2',{},'寝かせ中'),...sleep.map(folder),
+    done.length>0&&el('h2',{},'完成'),...done.map(folder),
+    el('h2',{},'自分の判断基準'),
+    el('textarea',{id:'crit',rows:'6','aria-label':'判断基準',onchange:e=>{settings.criteria=e.target.value;save()}},settings.criteria),
+    el('p',{class:'sub'},'壁打ち用の文に一緒に入ります。'),
+    el('h2',{},'バックアップと引っ越し'),
+    el('p',{class:'sub'},'記録はこの端末の中だけにあります。ときどき書き出して残してください。'),
+    el('div',{class:'row mt'},el('button',{onclick:download},'ファイルに書き出す'),el('button',{onclick:e=>copy(e,backup())},'文字としてコピー')),
+    el('textarea',{id:'imp',class:'mt',rows:'3',placeholder:'コピーしたバックアップをここに貼る','aria-label':'読み込むバックアップ'}),
+    el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('imp');if(v)restore(v)}},'貼った内容を読み込む'),
+      el('input',{id:'file',type:'file',accept:'.json,application/json','aria-label':'バックアップのファイル',onchange:async e=>{const f=e.target.files[0];if(f)restore(await f.text())}}))];
+}
+
+function detail(id,w){
+  const q=question(w),hint=!w.sleeping&&readyNext(w);
+  const answer=()=>{const v=take('ans');if(!v)return;change(id,x=>{x.log.push({id:uid(),t:Date.now(),q,a:v});x.aiQ=null;x.skip=0})};
+  return [el('button',{class:'link',onclick:()=>location.hash=''},'← 一覧へ'),
+    el('h1',{},w.word),
+    el('div',{class:'stages'},...STAGES.map((s,i)=>el('button',{'aria-current':i===w.stage?'step':false,onclick:()=>change(id,x=>{x.stage=i;x.skip=0;x.aiQ=null;x.sleeping=false})},s))),
+    el('section',{class:'ask'},
+      el('p',{class:'sub'},'次にやること：'+TODO[w.stage]),
+      el('p',{class:'q'},q),
+      el('textarea',{id:'ans',rows:'3',placeholder:'思ったことをそのまま','aria-label':'問いへの答え'}),
+      el('div',{class:'row mt'},el('button',{class:'primary',onclick:answer},'答えを残す'),
+        el('button',{onclick:()=>change(id,x=>{x.aiQ=null;x.skip=(x.skip||0)+1})},'別の問い'))),
+    hint&&el('div',{class:'item'},hint,el('div',{class:'mt'},el('button',{onclick:()=>change(id,x=>{x.stage++;x.skip=0;x.aiQ=null})},w.stage===3?'完成にする':`「${STAGES[w.stage+1]}」へ進む`))),
+
+    el('h2',{},'材料'),
+    el('div',{class:'row'},...w.parts.map(p=>el('button',{class:'chip','aria-label':p+'を外す',onclick:()=>change(id,x=>x.parts=x.parts.filter(y=>y!==p))},p+' ×'))),
+    el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('part');if(v&&!w.parts.includes(v))change(id,x=>x.parts.push(v))}},
+      el('input',{id:'part',class:'grow',placeholder:'物や言葉を足す','aria-label':'材料'}),el('button',{},'足す')),
+    el('h2',{},'歌の案'),
+    el('textarea',{id:'draft',rows:'2',placeholder:'仮でいいので一首','aria-label':'歌の案'}),
+    el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('draft');if(v)change(id,x=>x.drafts.push({id:uid(),text:v,mark:''}))}},'案を残す')),
+    ...[...w.drafts].reverse().map(d=>el('div',{class:'item'},el('div',{class:'poem'},d.text),
+      el('div',{class:'row'},...['○','△','×'].map(m=>el('button',{'aria-pressed':d.mark===m?'true':'false',class:d.mark===m?'primary':'',onclick:()=>change(id,x=>{const t=x.drafts.find(y=>y.id===d.id);t.mark=t.mark===m?'':m})},m)),
+        el('button',{class:'link',onclick:()=>{$('draft').value=d.text;$('draft').focus()}},'直して新しい案にする')))),
+
+    el('h2',{},'外で壁打ちする'),
+    el('p',{class:'sub'},'このフォルダの中身を相談文にまとめます。コピーして、Claudeなど使いたいAIに貼ってください。'),
+    el('div',{class:'row mt'},...KINDS.map(([name],i)=>el('button',{class:i===kind?'primary':'','aria-pressed':String(i===kind),onclick:()=>{kind=i;render()}},name))),
+    el('textarea',{id:'consult',class:'mt',rows:'2',placeholder:'相談したいこと（空でもよい）','aria-label':'相談したいこと'}),
+    el('div',{class:'row mt'},el('button',{class:'primary',onclick:e=>copy(e,prompt(w,$('consult').value.trim()))},'相談文をコピー'),
+      el('a',{href:'https://claude.ai/new',target:'_blank',rel:'noopener'},'Claudeを開く')),
+    el('textarea',{id:'back',class:'mt',rows:'3',placeholder:'壁打ちで気づいたこと、決まったことを持ち帰る','aria-label':'壁打ちで気づいたこと'}),
+    el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('back');if(v)change(id,x=>x.log.push({id:uid(),t:Date.now(),q:'壁打ちで気づいたこと',a:v}))}},'気づきを残す')),
+
+    el('h2',{},'観察メモ'),
+    el('textarea',{id:'memo',rows:'3',placeholder:'ボイスメモの文字起こしも貼れます','aria-label':'観察メモ'}),
+    el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('memo');if(v)change(id,x=>x.log.push({id:uid(),t:Date.now(),q:'',a:v}))}},'メモを残す')),
+    ...[...w.log].reverse().map(l=>el('div',{class:'item'},el('div',{class:'sub'},new Date(l.t).toLocaleDateString('ja-JP')+(l.q?'　'+l.q:'')),l.a,
+      el('div',{},el('button',{class:'link',onclick:()=>{if(confirmDel!==l.id){confirmDel=l.id;render();return}change(id,x=>x.log=x.log.filter(y=>y.id!==l.id))}},confirmDel===l.id?'もう一度押すと消えます':'消す')))),
+
+    el('div',{class:'row',style:'margin-top:32px'},
+      w.stage<4&&el('button',{onclick:()=>change(id,x=>x.sleeping=!x.sleeping)},w.sleeping?'起こす':'この言葉を寝かせる'),
+      el('button',{class:'link',onclick:()=>{if(confirmDel!==id){confirmDel=id;render();return}delete words[id];save();location.hash=''}},confirmDel===id?'もう一度押すとフォルダごと消えます':'フォルダを削除'))];
+}
+
+let shown=null,carry={};
+function render(){
+  if(!ready)return;
+  const id=location.hash.slice(1),key=words[id]?id:'';
+  const focus=document.activeElement?.id;
+  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel=''}
+  shown=key;
+  $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
+  for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
+  if(focus&&$(focus))$(focus).focus({preventScroll:true});
+}
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+boot();
+</script>
+</body>
+</html>
