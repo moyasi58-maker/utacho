@@ -43,7 +43,7 @@ button:disabled{opacity:.5;cursor:default}
 .poem{font:500 17px/1.9 var(--mincho)}
 .chip{border-radius:99px;font-weight:400}
 .note{border-left:4px solid var(--warn);padding:4px 10px;margin:10px 0;font-size:13px}
-.mt{margin-top:8px}a{color:var(--accent)}
+.mt{margin-top:8px}.field{display:block;font-weight:700;font-size:13px;margin:10px 0 4px}summary{cursor:pointer;color:var(--accent)}pre.item{font:13px/1.8 var(--gothic);margin-bottom:0}a{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -63,7 +63,7 @@ const BANK=[
 const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0;
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false;
 
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
 const say=t=>{$('status').textContent=t;$('status').hidden=!t};
@@ -112,12 +112,34 @@ function readyNext(w){
   if(w.stage===3)return w.drafts.some(d=>d.mark==='○')&&'○の案があります。これで完成にできます。';
   return false;
 }
-const context=w=>`使いたい言葉: ${w.word}\n段階: ${STAGES[w.stage]}\n材料: ${w.parts.join('、')||'なし'}\n歌の案:\n${w.drafts.map(d=>`${d.mark||''} ${d.text}`).join('\n')||'なし'}\n作者の判断基準:\n${settings.criteria}\nメモ(古い順):\n${w.log.map(l=>(l.q?'問: '+l.q+'\n':'')+l.a).join('\n').slice(-6000)||'なし'}`;
+/* 外で壁打ちする相談文。種類ごとに、AIの役割と渡す材料を変える */
 const KINDS=[
-['質問してもらう','短歌や言い換えの案は書かず、私が自分で言葉を見つけるための問いを1つずつ出してください。'],
-['案を比べる','歌の案を、下の判断基準で比べてください。どこが効いていて、どこが引っかかるかを教えてください。書き直した歌は出さないでください。'],
-['言葉を相談する','下の相談したいことについて、言葉の響きや近い言葉を一緒に考えてください。決めるのは私なので、理由も添えてください。']];
-const prompt=(w,ask)=>`短歌の壁打ち相手をしてください。\n${KINDS[kind][1]}\n\n相談したいこと: ${ask||'おまかせ'}\n\n${context(w)}`;
+{name:'質問してもらう',hint:'例：方向が定まらない。何がやりたいのか整理したい',memos:4000,
+ role:'短歌の壁打ちで、聞き手になってください。目的は、私が自分で言葉を見つけることです。',
+ rules:['最初に、私の狙いを一文で言い直して、合っているか確認する','問いは一度に1つだけ。私の答えを受けて次の問いを作る','私のメモに出てくる具体的な言葉を拾って問う','短歌の案や言い換えは出さない'],
+ end:['決まったこと','まだ迷っていること','次に考える問い']},
+{name:'案を比べる',hint:'例：2つのどちらが、目の前に物がある感じがするか',memos:0,
+ role:'短歌の案を比べて読む、率直な読者になってください。',
+ rules:['案ごとに、判断基準に照らして「効いている所」と「引っかかる所」を言葉を指して述べる','案どうしの一番大きな違いを一言で言う','どれが私のやりたいことに近いかを理由つきで述べる。決めるのは私','書き直した歌は出さない','褒めるだけで終わらせない'],
+ end:['残す案とその理由','直したい言葉','次に試すこと']},
+{name:'言葉を相談する',hint:'例：「あやふやに」に代わる、身体感のある言葉',memos:1000,
+ role:'短歌の言葉を一緒に探す相手になってください。',
+ rules:['相談している箇所の候補を5〜8個出す','候補ごとに、音数、ニュアンス、一首に入れて読んだ時の響きを短く添える','方向の違う候補を混ぜる（動き、身体の感覚、物の置かれ方など）','順位はつけない。最後に、私の好みを絞る問いを1つする','一首全体を新しく作らない'],
+ end:['気に入った候補','合わなかった理由','次に探す方向']}];
+function prompt(w,ask){
+  const k=KINDS[kind],part=(title,body)=>body?.trim()?`【${title}】\n${body.trim()}`:'';
+  const drafts=w.drafts.map((d,i)=>`案${i+1}${d.mark?'（'+d.mark+'）':''}：${d.text}${d.note?'\n　引っかかり・理由：'+d.note:''}`);
+  const memos=k.memos?w.log.map(l=>(l.q?'問: '+l.q+'\n':'')+l.a).join('\n').slice(-k.memos):'';
+  return [k.role,
+    part('言葉',w.word),part('やりたいこと',w.aim),part('相談したいこと',ask),
+    part(kind===1?'比べる案':'いまの形',(kind===1?drafts:drafts.slice(-1)).join('\n')),
+    part('決まっていること',w.fixed),part('迷っていること',w.unsure),part('材料',w.parts.join('、')),
+    part('判断基準',settings.criteria),part('参考：観察メモ',memos),
+    part('進め方',[...k.rules,`私が「まとめて」と言ったら、${k.end.join('／')}を3行で出す`].map(r=>'・'+r).join('\n'))
+  ].filter(Boolean).join('\n\n');
+}
+function preview(id){const p=$('preview');if(p)p.textContent=prompt(words[id],$('consult')?.value.trim())}
+function keep(id,fn){fn(words[id]);words[id].updated=Date.now();save();preview(id)}
 
 /* 画面 */
 function take(inputId){const t=$(inputId),v=t.value.trim();if(v){t.value='';}return v}
@@ -169,16 +191,22 @@ function detail(id,w){
     el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('part');if(v&&!w.parts.includes(v))change(id,x=>x.parts.push(v))}},
       el('input',{id:'part',class:'grow',placeholder:'物や言葉を足す','aria-label':'材料'}),el('button',{},'足す')),
     el('h2',{},'歌の案'),
-    el('textarea',{id:'draft',rows:'2',placeholder:'仮でいいので一首','aria-label':'歌の案'}),
+    el('textarea',{id:'draft',rows:'2',placeholder:'仮でいいので一首。空けたい所は＿で','aria-label':'歌の案'}),
     el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('draft');if(v)change(id,x=>x.drafts.push({id:uid(),text:v,mark:''}))}},'案を残す')),
     ...[...w.drafts].reverse().map(d=>el('div',{class:'item'},el('div',{class:'poem'},d.text),
       el('div',{class:'row'},...['○','△','×'].map(m=>el('button',{'aria-pressed':d.mark===m?'true':'false',class:d.mark===m?'primary':'',onclick:()=>change(id,x=>{const t=x.drafts.find(y=>y.id===d.id);t.mark=t.mark===m?'':m})},m)),
-        el('button',{class:'link',onclick:()=>{$('draft').value=d.text;$('draft').focus()}},'直して新しい案にする')))),
+        el('button',{class:'link',onclick:()=>{$('draft').value=d.text;$('draft').focus()}},'直して新しい案にする')),
+      el('input',{id:'note-'+d.id,class:'mt',value:d.note||'',placeholder:'引っかかる所や理由（任意）','aria-label':'この案の引っかかる所や理由',oninput:e=>keep(id,x=>x.drafts.find(y=>y.id===d.id).note=e.target.value)}))),
 
     el('h2',{},'外で壁打ちする'),
-    el('p',{class:'sub'},'このフォルダの中身を相談文にまとめます。コピーして、Claudeなど使いたいAIに貼ってください。'),
-    el('div',{class:'row mt'},...KINDS.map(([name],i)=>el('button',{class:i===kind?'primary':'','aria-pressed':String(i===kind),onclick:()=>{kind=i;render()}},name))),
-    el('textarea',{id:'consult',class:'mt',rows:'2',placeholder:'相談したいこと（空でもよい）','aria-label':'相談したいこと'}),
+    el('p',{class:'sub'},'このフォルダの中身を相談文にまとめます。空の項目は入りません。'),
+    ...[['aim','やりたいこと','この歌で、どんな実感を出したい？'],['fixed','決まっていること','例：整列は、記憶ではない何かの比喩'],['unsure','迷っていること','例：間の5・7。不安定さを出したい']].flatMap(([key,label,hint])=>[
+      el('label',{class:'field',for:key},label),
+      el('textarea',{id:key,rows:'2',placeholder:hint,oninput:e=>keep(id,x=>x[key]=e.target.value)},w[key]||'')]),
+    el('div',{class:'row',style:'margin-top:16px'},...KINDS.map((k,i)=>el('button',{class:i===kind?'primary':'','aria-pressed':String(i===kind),onclick:()=>{kind=i;render()}},k.name))),
+    kind===1&&w.drafts.length<2&&el('p',{class:'sub'},'歌の案が2つ以上あると比べられます。'),
+    el('textarea',{id:'consult',class:'mt',rows:'2',placeholder:KINDS[kind].hint,'aria-label':'相談したいこと',oninput:()=>preview(id)}),
+    el('details',{class:'mt',open:previewOpen,ontoggle:e=>previewOpen=e.target.open},el('summary',{},'相談文のプレビュー'),el('pre',{id:'preview',class:'item'})),
     el('div',{class:'row mt'},el('button',{class:'primary',onclick:e=>copy(e,prompt(w,$('consult').value.trim()))},'相談文をコピー'),
       el('a',{href:'https://claude.ai/new',target:'_blank',rel:'noopener'},'Claudeを開く')),
     el('textarea',{id:'back',class:'mt',rows:'3',placeholder:'壁打ちで気づいたこと、決まったことを持ち帰る','aria-label':'壁打ちで気づいたこと'}),
@@ -204,6 +232,7 @@ function render(){
   shown=key;
   $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
   for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
+  if(key)preview(key);
   if(focus&&$(focus))$(focus).focus({preventScroll:true});
 }
 addEventListener('hashchange',()=>{render();scrollTo(0,0)});
