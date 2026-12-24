@@ -43,7 +43,7 @@ button:disabled{opacity:.5;cursor:default}
 .poem{font:500 17px/1.9 var(--mincho)}
 .chip{border-radius:99px;font-weight:400}
 .note{border-left:4px solid var(--warn);padding:4px 10px;margin:10px 0;font-size:13px}
-.mt{margin-top:8px}.field{display:block;font-weight:700;font-size:13px;margin:10px 0 4px}summary{cursor:pointer;color:var(--accent)}pre.item{font:13px/1.8 var(--gothic);margin-bottom:0}a{color:var(--accent)}
+.mt{margin-top:8px}.field{display:block;font-weight:700;font-size:13px;margin:10px 0 4px}summary{cursor:pointer;color:var(--accent)}.chars{display:flex;flex-wrap:wrap;gap:4px}.chars button{font:500 18px var(--mincho);min-width:36px;padding:6px 4px}mark{background:none;color:var(--accent);border-bottom:3px solid var(--accent)}.cand.on{border-color:var(--accent);border-width:2px}.word-pick{font:700 17px var(--mincho);border:0;background:none;padding:2px 0;display:block;width:100%;text-align:left;margin-bottom:4px}pre.item{font:13px/1.8 var(--gothic);margin-bottom:0}a{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -63,7 +63,7 @@ const BANK=[
 const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false;
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false;
 
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
 const say=t=>{$('status').textContent=t;$('status').hidden=!t};
@@ -133,13 +133,53 @@ function prompt(w,ask){
   return [k.role,
     part('言葉',w.word),part('やりたいこと',w.aim),part('相談したいこと',ask),
     part(kind===1?'比べる案':'いまの形',(kind===1?drafts:drafts.slice(-1)).join('\n')),
-    part('決まっていること',w.fixed),part('迷っていること',w.unsure),part('材料',w.parts.join('、')),
+    part('差し替えて比べている箇所（［　］に入る候補）',kind===2?swapText(w):''),part('決まっていること',w.fixed),part('迷っていること',w.unsure),part('材料',w.parts.join('、')),
     part('判断基準',settings.criteria),part('参考：観察メモ',memos),
     part('進め方',[...k.rules,`私が「まとめて」と言ったら、${k.end.join('／')}を3行で出す`].map(r=>'・'+r).join('\n'))
   ].filter(Boolean).join('\n\n');
 }
 function preview(id){const p=$('preview');if(p)p.textContent=prompt(words[id],$('consult')?.value.trim())}
 function keep(id,fn){fn(words[id]);words[id].updated=Date.now();save();preview(id)}
+
+/* 差し替え比較:一首の一か所に候補を入れ替えて読む */
+const curSwap=w=>(w.swaps||[]).find(x=>x.id===w.swapId)||(w.swaps||[]).at(-1);
+const picked=sw=>sw.cands.find(c=>c.id===sw.pick)||sw.cands[0];
+function swapText(w){
+  const sw=curSwap(w);if(!sw)return'';
+  return sw.pre+'［　］'+sw.post+'\n'+sw.cands.map(c=>`${c.mark||'・'} ${c.text}${c.note?'（'+c.note+'）':''}`).join('\n');
+}
+function chooser(id,w){
+  const d=w.drafts.find(x=>x.id===sel.draft)||[...w.drafts].reverse().find(x=>x.mark==='○')||w.drafts.at(-1);
+  const chars=Array.from(d.text);
+  const tap=i=>{
+    if(sel.start==null){sel={draft:d.id,start:i};render();return}
+    const from=Math.min(sel.start,i),to=Math.max(sel.start,i)+1,c={id:uid(),text:chars.slice(from,to).join(''),mark:'',note:''};
+    const sw={id:uid(),pre:chars.slice(0,from).join(''),post:chars.slice(to).join(''),pick:c.id,cands:[c]};
+    sel={};picking=false;change(id,x=>{(x.swaps||=[]).push(sw);x.swapId=sw.id});
+  };
+  return [w.drafts.length>1&&el('div',{class:'row'},...w.drafts.map((x,i)=>el('button',{class:x.id===d.id?'primary':'',onclick:()=>{sel={draft:x.id};render()}},'案'+(i+1)))),
+    el('p',{class:'sub mt'},sel.start==null?'差し替えたい所の、最初の文字を押してください。':'次に、最後の文字を押してください（1文字なら同じ文字）。'),
+    el('div',{class:'chars'},...chars.map((ch,i)=>el('button',{id:'ch-'+i,class:sel.draft===d.id&&sel.start===i?'primary':'',onclick:()=>tap(i)},ch)))];
+}
+function polish(id,w){
+  const head=el('h2',{},'言葉の差し替え比較');
+  if(!w.drafts.length)return el('section',{},head,el('p',{class:'sub'},'下の「歌の案」に一首残すと、ここで言葉を入れ替えて比べられます。'));
+  const sw=curSwap(w);
+  if(!sw||picking)return el('section',{},head,...chooser(id,w).filter(Boolean),sw&&el('button',{class:'link',onclick:()=>{picking=false;sel={};render()}},'やめる'));
+  const cur=picked(sw),edit=fn=>x=>fn(x.swaps.find(y=>y.id===sw.id));
+  return el('section',{},head,
+    w.swaps.length>1&&el('div',{class:'row'},...w.swaps.map((x,i)=>el('button',{class:x.id===sw.id?'primary':'',onclick:()=>change(id,y=>y.swapId=x.id)},'箇所'+(i+1)))),
+    el('div',{class:'item poem','aria-live':'polite'},sw.pre,el('mark',{},cur.text),sw.post),
+    ...sw.cands.map(c=>el('div',{class:'item cand'+(c.id===cur.id?' on':'')},
+      el('button',{class:'word-pick','aria-pressed':String(c.id===cur.id),onclick:()=>change(id,edit(t=>t.pick=c.id))},c.text),
+      el('div',{class:'row'},...['○','△','×'].map(m=>el('button',{class:c.mark===m?'primary':'','aria-pressed':String(c.mark===m),onclick:()=>change(id,edit(t=>{const q=t.cands.find(y=>y.id===c.id);q.mark=q.mark===m?'':m}))},m)),
+        sw.cands.length>1&&el('button',{class:'link',onclick:()=>{if(confirmDel!==c.id){confirmDel=c.id;render();return}change(id,edit(t=>t.cands=t.cands.filter(y=>y.id!==c.id)))}},confirmDel===c.id?'もう一度押すと消えます':'消す')),
+      el('input',{id:'cn-'+c.id,class:'mt',value:c.note||'',placeholder:'一言の理由（任意）','aria-label':c.text+'の理由',oninput:e=>keep(id,edit(t=>t.cands.find(y=>y.id===c.id).note=e.target.value))}))),
+    el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('cand');if(!v)return;const c={id:uid(),text:v,mark:'',note:''};change(id,edit(t=>{t.cands.push(c);t.pick=c.id}))}},
+      el('input',{id:'cand',class:'grow',placeholder:'候補を足す','aria-label':'候補'}),el('button',{},'足す')),
+    el('div',{class:'row mt'},el('button',{class:'primary',onclick:()=>{const text=sw.pre+cur.text+sw.post;if(!w.drafts.some(d=>d.text===text))change(id,x=>x.drafts.push({id:uid(),text,mark:cur.mark,note:cur.note}));say('「歌の案」に残しました。')}},'この形を案に残す'),
+      el('button',{class:'link',onclick:()=>{picking=true;sel={};render()}},'別の箇所を比べる')));
+}
 
 /* 画面 */
 function take(inputId){const t=$(inputId),v=t.value.trim();if(v){t.value='';}return v}
@@ -178,6 +218,7 @@ function detail(id,w){
   return [el('button',{class:'link',onclick:()=>location.hash=''},'← 一覧へ'),
     el('h1',{},w.word),
     el('div',{class:'stages'},...STAGES.map((s,i)=>el('button',{'aria-current':i===w.stage?'step':false,onclick:()=>change(id,x=>{x.stage=i;x.skip=0;x.aiQ=null;x.sleeping=false})},s))),
+    w.stage===3&&polish(id,w),
     el('section',{class:'ask'},
       el('p',{class:'sub'},'次にやること：'+TODO[w.stage]),
       el('p',{class:'q'},q),
@@ -228,7 +269,7 @@ function render(){
   if(!ready)return;
   const id=location.hash.slice(1),key=words[id]?id:'';
   const focus=document.activeElement?.id;
-  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel=''}
+  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;say('')}
   shown=key;
   $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
   for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
