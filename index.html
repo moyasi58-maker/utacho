@@ -63,7 +63,7 @@ const BANK=[
 const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false,showQ=false,pairs=null,timer=null;
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false,showQ=false,pairs=null,timer=null,sorted=null,sorting=false;
 
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
 const say=t=>{$('status').textContent=t;$('status').hidden=!t};
@@ -89,7 +89,7 @@ function restore(text){
     if(!words[id]||words[id].updated<w.updated){words[id]=w;n++}
   }
   if(typeof x.settings?.criteria==='string')settings.criteria=x.settings.criteria;
-  for(const key of ['verbs','places'])if(Array.isArray(x.settings?.[key]))settings[key]=[...new Set([...(settings[key]||[]),...x.settings[key].filter(y=>typeof y==='string')])];
+  for(const key of ['nouns','verbs','places','adjs'])if(Array.isArray(x.settings?.[key]))settings[key]=[...new Set([...(settings[key]||[]),...x.settings[key].filter(y=>typeof y==='string')])];
   for(const q of x.settings?.qs||[])if(typeof q?.text==='string'&&!(settings.qs||=[]).some(y=>y.id===q.id))settings.qs.push(q);
   save();carry={};if($('imp'))$('imp').value='';render();say(n+'件のフォルダを読み込みました。');
 }
@@ -207,8 +207,8 @@ const FRAMES=['{w}に＿','{w}を＿','＿の{w}','{w}する＿','{w}が＿し�
 function draw(id,w){
   const own=Object.entries(words).filter(([k])=>k!==id).flatMap(([,x])=>[x.word,...x.parts]);
   const one=list=>list[Math.floor(Math.random()*list.length)];
-  const verbs=VERBS.concat(settings.verbs||[]),places=PLACES.concat(settings.places||[]);
-  pairs={id,list:[one(verbs),one(places),one(own.length?own:places.concat(verbs))]};render();
+  const verbs=VERBS.concat(settings.verbs||[]),places=PLACES.concat(settings.places||[]),nouns=own.concat(settings.nouns||[]);
+  pairs={id,list:[one(verbs),one(places),one(ADJS.concat(settings.adjs||[])),one(nouns.length?nouns:places)]};render();
 }
 function lift(id,w){
   const add=()=>{const v=take('unit');if(v&&!w.parts.includes(v))change(id,x=>x.parts.push(v))};
@@ -243,16 +243,73 @@ function myQuestions(){
       el('div',{},el('button',{class:'link',onclick:()=>{if(confirmDel!==q.id){confirmDel=q.id;render();return}settings.qs=settings.qs.filter(y=>y.id!==q.id);save();render()}},confirmDel===q.id?'もう一度押すと消えます':'消す'))))];
 }
 
+/* 発散した文章を、端末の中の辞書(kuromoji)で品詞に分ける */
+const CATS=[['nouns','名詞・名前'],['places','場所'],['verbs','動詞'],['adjs','形容詞']];
+const ADJS=['薄い','ぬるい','眠い','正しい','丸い','遠い'];
+let tokenizer=null;
+function loadTokenizer(){
+  return tokenizer||=new Promise((ok,ng)=>{
+    const run=()=>window.kuromoji.builder({dicPath:'vendor/dict/'}).build((e,t)=>e?ng(e):ok(t));
+    if(window.kuromoji)return run();
+    document.head.append(el('script',{src:'vendor/kuromoji.js',onload:run,onerror:ng}));
+  }).catch(e=>{tokenizer=null;throw e});
+}
+function classify(tk,text){
+  const out=new Map(),known=new Set([...PLACES,...(settings.places||[])]);
+  const add=(word,cat)=>{word=word.trim();if(word&&!out.has(word))out.set(word,settings.fix?.[word]||cat)};
+  for(const line of text.split(/[\n。、！？!?,.・「」（）()\s]+/)){
+    let noun='',region=false;
+    const flush=()=>{if(noun&&!/^[0-9０-９ぁ-ん]$/.test(noun))add(noun,region||known.has(noun)||/(室|場|駅|屋|館|所|園|店|寺|橋|公園|通り)$/.test(noun)?'places':'nouns');noun='';region=false};
+    for(const t of tk.tokenize(line)){
+      const{pos,pos_detail_1:d1,pos_detail_2:d2,surface_form:f}=t,base=t.basic_form==='*'?f:t.basic_form;
+      if(pos==='名詞'&&d1==='形容動詞語幹'){flush();add(f,'adjs')}
+      else if(pos==='名詞'&&!['代名詞','非自立','数','副詞可能'].includes(d1)){noun+=f;if(d2==='地域')region=true}
+      else if(pos==='動詞'&&base==='する'&&noun){add(noun+'する','verbs');noun='';region=false}
+      else{flush();
+        if(pos==='動詞'&&d1==='自立'&&!['する','ある','いる','なる'].includes(base))add(base,'verbs');
+        else if(pos==='形容詞'&&d1==='自立'&&base!=='ない')add(base,'adjs')}
+    }
+    flush();
+  }
+  return out;
+}
+const stocked=key=>new Set([...({verbs:VERBS,places:PLACES,adjs:ADJS,nouns:[]})[key],...(settings[key]||[])]);
+async function sortFree(id){
+  const text=(words[id].free||'').trim();
+  if(!text){say('先に「発散する場所」に何か書いてください。');return}
+  sorting=true;say('');render();
+  try{const tk=await loadTokenizer();
+    const list=[...classify(tk,text)].filter(([word])=>!CATS.some(([k])=>stocked(k).has(word))).map(([word,cat])=>({word,cat}));
+    sorted={id,list};if(!list.length)say('新しくストックする言葉は見つかりませんでした。')}
+  catch{say('辞書を読み込めませんでした。初回は電波のある所で試してください。')}
+  sorting=false;if(location.hash.slice(1)===id)render();
+}
+function stock(){
+  let n=0;for(const{word,cat}of sorted.list){if(cat==='skip')continue;(settings[cat]||=[]).push(word);n++}
+  sorted=null;save();say(n+'個をくじに入れました。');render();
+}
+function sorter(id){
+  return el('section',{},
+    el('div',{class:'row mt'},el('button',{disabled:sorting,onclick:()=>sortFree(id)},sorting?'振り分け中…':'言葉を振り分けて、くじに入れる')),
+    el('p',{class:'sub'},'初回だけ辞書（約18MB）を読み込みます。'),
+    sorted?.id===id&&sorted.list.length>0&&el('div',{},
+      el('p',{class:'sub'},'違う所は選び直してください。直した分け方は次から使います。'),
+      ...sorted.list.map((x,i)=>el('div',{class:'row mt'},el('span',{class:'grow'},x.word),
+        (()=>{const m=el('select',{'aria-label':x.word+'の分類',onchange:e=>{x.cat=e.target.value;if(x.cat!=='skip'){(settings.fix||={})[x.word]=x.cat;save()}}},
+          ...[...CATS,['skip','入れない']].map(([v,n])=>el('option',{value:v},n)));m.value=x.cat;return m})())),
+      el('div',{class:'row mt'},el('button',{class:'primary',onclick:stock},'くじに入れる'),el('button',{class:'link',onclick:()=>{sorted=null;render()}},'やめる'))));
+}
+
 function myLots(){
   return [el('h2',{},'くじの言葉'),
     el('p',{class:'sub'},'足した言葉は、最初からある言葉と一緒にくじに入ります。「、」で区切ると一度に足せます。'),
-    ...[['verbs','動詞','例：ほどく、見送る',VERBS],['places','場所','例：歩道橋、実家の台所',PLACES]].flatMap(([key,name,hint,base])=>[
+    ...[['nouns','名詞・名前','例：爪切り、父',[]],['verbs','動詞','例：ほどく、見送る',VERBS],['places','場所','例：歩道橋、実家の台所',PLACES],['adjs','形容詞','例：まぶしい',ADJS]].flatMap(([key,name,hint,base])=>[
       el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('lot-'+key);if(!v)return;
           const have=new Set([...base,...(settings[key]||[])]);
           (settings[key]||=[]).push(...[...new Set(v.split(/[、,，\n]/).map(x=>x.trim()))].filter(x=>x&&!have.has(x)));save();render()}},
         el('input',{id:'lot-'+key,class:'grow',placeholder:name+'を足す '+hint,'aria-label':name+'を足す'}),el('button',{},'足す')),
       el('div',{class:'row mt'},...(settings[key]||[]).map(x=>el('button',{class:'chip','aria-label':x+'を外す',onclick:()=>{settings[key]=settings[key].filter(y=>y!==x);save();render()}},x+' ×'))),
-      el('details',{},el('summary',{},'最初からある'+name),el('p',{class:'sub'},base.join('、')))])];
+      base.length>0&&el('details',{},el('summary',{},'最初からある'+name),el('p',{class:'sub'},base.join('、')))])];
 }
 
 function home(){
@@ -305,6 +362,7 @@ function detail(id,w){
     el('h2',{},'発散する場所'),
     el('textarea',{id:'free',rows:'12',placeholder:'文にしなくていい。浮かんだ順に、どんどん書く','aria-label':'発散する場所',oninput:e=>{w.free=e.target.value;w.updated=Date.now();save()}},w.free||''),
     el('div',{class:'row mt'},el('button',{id:'timer',onclick:startTimer},timer?'止める':'3分だけ止めずに書く')),
+    sorter(id),
     level(w)==='word'&&lift(id,w),
     el('h2',{},'簡単なメモ'),
     el('form',{class:'row',onsubmit:e=>{e.preventDefault();const v=take('memo');if(v)change(id,x=>x.log.push({id:uid(),t:Date.now(),q:'',a:v}))}},
@@ -361,7 +419,7 @@ function render(){
   if(!ready)return;
   const id=location.hash.slice(1),key=words[id]?id:'';
   const focus=document.activeElement?.id;
-  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;showQ=false;pairs=null;clearInterval(timer);timer=null;say('')}
+  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;showQ=false;pairs=null;sorted=null;clearInterval(timer);timer=null;say('')}
   shown=key;
   $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
   for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
