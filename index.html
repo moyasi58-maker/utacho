@@ -390,7 +390,8 @@ function detail(id,w){
     el('div',{class:'row mt'},el('button',{onclick:()=>{const v=take('draft');if(v)change(id,x=>x.drafts.push({id:uid(),text:v,mark:''}))}},'案を残す')),
     ...[...w.drafts].reverse().map(d=>el('div',{class:'item'},el('div',{class:'poem'},d.text),
       el('div',{class:'row'},...['○','△','×'].map(m=>el('button',{'aria-pressed':d.mark===m?'true':'false',class:d.mark===m?'primary':'',onclick:()=>change(id,x=>{const t=x.drafts.find(y=>y.id===d.id);t.mark=t.mark===m?'':m})},m)),
-        el('button',{class:'link',onclick:()=>{$('draft').value=d.text;$('draft').focus()}},'直して新しい案にする')),
+        el('button',{class:'link',onclick:()=>{$('draft').value=d.text;$('draft').focus()}},'直して新しい案にする'),
+        el('button',{class:'link',onclick:()=>{if(confirmDel!==d.id){confirmDel=d.id;render();return}change(id,x=>x.drafts=x.drafts.filter(y=>y.id!==d.id))}},confirmDel===d.id?'もう一度押すと消えます':'消す')),
       el('input',{id:'note-'+d.id,class:'mt',value:d.note||'',placeholder:'引っかかる所や理由（任意）','aria-label':'この案の引っかかる所や理由',oninput:e=>keep(id,x=>x.drafts.find(y=>y.id===d.id).note=e.target.value)}))),
 
     el('h2',{},'外で壁打ちする'),
