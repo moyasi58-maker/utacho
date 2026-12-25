@@ -63,7 +63,7 @@ const BANK=[
 const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false,showQ=false,pairs=null,timer=null,sorted=null,sorting=false;
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false,showQ=false,pairs=null,timer=null,sorted=null,sorting=false,cleared=null;
 
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
 const say=t=>{$('status').textContent=t;$('status').hidden=!t};
@@ -360,8 +360,10 @@ function detail(id,w){
   const hintCard=hint&&el('div',{class:'item'},hint,el('div',{class:'mt'},el('button',{onclick:()=>change(id,x=>{x.stage++;x.skip=0;x.aiQ=null})},w.stage===3?'完成にする':`「${STAGES[w.stage+1]}」へ進む`)));
   if(w.stage===0)return [...top,levelSwitch(id,w),
     el('h2',{},'発散する場所'),
-    el('textarea',{id:'free',rows:'12',placeholder:'文にしなくていい。浮かんだ順に、どんどん書く','aria-label':'発散する場所',oninput:e=>{w.free=e.target.value;w.updated=Date.now();save()}},w.free||''),
-    el('div',{class:'row mt'},el('button',{id:'timer',onclick:startTimer},timer?'止める':'3分だけ止めずに書く')),
+    el('textarea',{id:'free',rows:'12',placeholder:'文にしなくていい。浮かんだ順に、どんどん書く','aria-label':'発散する場所',oninput:e=>{w.free=e.target.value;w.updated=Date.now();save();if(cleared){cleared=null;render()}}},w.free||''),
+    el('div',{class:'row mt'},el('button',{id:'timer',onclick:startTimer},timer?'止める':'3分だけ止めずに書く'),
+      el('button',{onclick:()=>{const t=$('free');if(!t.value)return;cleared={id,text:t.value};t.value='';sorted=null;change(id,x=>x.free='')}},'全部消す'),
+      cleared?.id===id&&!w.free&&el('button',{class:'link',onclick:()=>{const text=cleared.text;cleared=null;$('free').value=text;change(id,x=>x.free=text)}},'元に戻す')),
     sorter(id),
     level(w)==='word'&&lift(id,w),
     el('h2',{},'簡単なメモ'),
@@ -419,7 +421,7 @@ function render(){
   if(!ready)return;
   const id=location.hash.slice(1),key=words[id]?id:'';
   const focus=document.activeElement?.id;
-  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;showQ=false;pairs=null;sorted=null;clearInterval(timer);timer=null;say('')}
+  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;showQ=false;pairs=null;sorted=null;cleared=null;clearInterval(timer);timer=null;say('')}
   shown=key;
   $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
   for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
