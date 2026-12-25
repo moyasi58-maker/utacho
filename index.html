@@ -22,7 +22,7 @@ main{max-width:640px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 1
 h1,h2{font-family:var(--mincho);margin:0;line-height:1.4}h1{font-size:28px;overflow-wrap:anywhere}h2{font-size:17px;margin:28px 0 8px}
 p{margin:4px 0}.sub{color:var(--sub);font-size:13px}
 input,textarea{width:100%;font:16px/1.6 var(--gothic);color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 11px}
-textarea{resize:vertical}
+textarea{resize:vertical}select{font:16px var(--gothic);color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px}
 button{font:700 14px var(--gothic);border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 14px;cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 button.link{border:0;background:none;color:var(--sub);padding:4px 6px;font-weight:400;text-decoration:underline}
@@ -53,7 +53,7 @@ button:disabled{opacity:.5;cursor:default}
 </main>
 <script>
 const STAGES=['観察','材料','組立','磨く','完成'];
-const TODO=['声かメモで言葉を観察する','具体的なものを集める','一度並べて一首にする','案を比べて言葉を選ぶ','寝かせて読み返す'];
+const TODO=['思いつくままに広げる','具体的なものを集める','一度並べて一首にする','案を比べて言葉を選ぶ','寝かせて読み返す'];
 const BANK=[
 ['「{w}」と聞いて、最初に目に浮かぶ場所や物は？','この言葉で、読んだ人にどんな実感を持ってほしい？','こうはしたくない、という「{w}」の使い方は？','「{w}」は触れる？ 触ると何が起きる？','この言葉の反対側にあるものは？'],
 ['手で持てる物を一つ置くなら何？','少し奇妙で、場違いな物を置くなら？','その物はどう置かれている？ 並ぶ、重なる、箱の中、むき出し','今日歩いていて目に残った物は、この言葉の隣に置ける？','その場所の様子を一語で言うと何？'],
@@ -63,7 +63,7 @@ const BANK=[
 const CRITERIA='思い浮かぶ景色があるか\n声に出して引っかからないか';
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false;
+let words={},settings={criteria:CRITERIA},ready=false,confirmDel='',kind=0,previewOpen=false,sel={},picking=false,showQ=false,pairs=null,timer=null;
 
 function el(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
 const say=t=>{$('status').textContent=t;$('status').hidden=!t};
@@ -89,6 +89,7 @@ function restore(text){
     if(!words[id]||words[id].updated<w.updated){words[id]=w;n++}
   }
   if(typeof x.settings?.criteria==='string')settings.criteria=x.settings.criteria;
+  for(const q of x.settings?.qs||[])if(typeof q?.text==='string'&&!(settings.qs||=[]).some(y=>y.id===q.id))settings.qs.push(q);
   save();carry={};if($('imp'))$('imp').value='';render();say(n+'件のフォルダを読み込みました。');
 }
 function download(){
@@ -97,16 +98,30 @@ function download(){
 }
 async function copy(e,text){const b=e.target;try{await navigator.clipboard.writeText(text);b.textContent='コピーしました'}catch{b.textContent='コピーできませんでした'}}
 
+/* 単語かユニットか。選んでいなければ字数で仮に決める */
+const level=w=>w.level||(Array.from(w.word).length<=5?'word':'unit');
+const LIFT=['「{w}」は、誰が、どこで口にする？','「{w}」が何かをするとしたら、何をする？','「{w}」に何かをするなら？ 挨拶する、謝る、磨く…','「{w}」の前に一語足すなら？ 後ろに足すなら？','「{w}」がいちばん似合わない場所はどこ？','「{w}」に話しかけるなら、最初の一言は？'];
+const UNIT_SEE=['「{w}」は誰の声？ 誰に向けている？','これが聞こえた、起きたのはどこ？','この直前に、何が起きた？','いちばん外せない言葉はどれ？','当たり前からズレているのはどこ？'];
+const UNIT_NEED=['これが一首になるには何が要る？ 場所、人、物、動きのどれ？','「{w}」がもう言い切っていることは何？ 繰り返さなくていいのは？','まだ言っていないけど、読む人に見えてほしい物は？','ただの並びにならないように、何と何を関係させる？'];
+const WAYS=[
+['声','誰かが言っている形で立たせる',['誰が、誰に言っている？','この声が出たきっかけの物や出来事は？','声の外側に、何が見えている？']],
+['動き','何が何をするかで立たせる',['主語は誰、何？','その動きはどこで起きている？','動きの後に、何が変わる？']],
+['見立て','別の物に重ねて立たせる',['「{w}」は何に似ている？','似ているのは形、動き、扱われ方のどれ？','似ていない所はどこ？']],
+['取り合わせ','離れた物を並べて立たせる',['いちばん遠いのに、隣に置きたい物は？','二つの間に、言わなくても伝わるものは何？','並び順を逆にすると何が変わる？']]];
+
 /* 問い */
 function answered(w){return new Set(w.log.map(l=>l.q))}
 function question(w){
   if(w.aiQ)return w.aiQ;
-  const all=BANK[w.stage].map(q=>q.replace('{w}',w.word)),done=answered(w);
+  const word=level(w)==='word',way=WAYS.find(x=>x[0]===w.way);
+  const base=w.stage===0?(word?LIFT:UNIT_SEE):w.stage===1?(word?[...LIFT,...BANK[1]]:way?way[2]:UNIT_NEED):BANK[w.stage];
+  const mine=(settings.qs||[]).filter(x=>x.stage<0||x.stage===w.stage).map(x=>x.text);
+  const all=[...mine,...base].map(q=>q.replaceAll('{w}',w.word)),done=answered(w);
   const rest=all.filter(q=>!done.has(q)),list=rest.length?rest:all;
   return list[(w.skip||0)%list.length];
 }
 function readyNext(w){
-  if(w.stage===0)return w.log.length>=3&&'観察が3つたまりました。材料を集める段階へ進めそうです。';
+  if(w.stage===0)return (w.log.length>=3||(w.free||'').split('\n').filter(x=>x.trim()).length>=5)&&'書き出しがたまりました。材料の段階へ進めそうです。';
   if(w.stage===1)return w.parts.length>=2&&'材料が2つ以上あります。組み立てへ進めそうです。';
   if(w.stage===2)return w.drafts.length>=1&&'一首の形ができました。磨く段階へ進めそうです。';
   if(w.stage===3)return w.drafts.some(d=>d.mark==='○')&&'○の案があります。これで完成にできます。';
@@ -129,7 +144,7 @@ const KINDS=[
 function prompt(w,ask){
   const k=KINDS[kind],part=(title,body)=>body?.trim()?`【${title}】\n${body.trim()}`:'';
   const drafts=w.drafts.map((d,i)=>`案${i+1}${d.mark?'（'+d.mark+'）':''}：${d.text}${d.note?'\n　引っかかり・理由：'+d.note:''}`);
-  const memos=k.memos?w.log.map(l=>(l.q?'問: '+l.q+'\n':'')+l.a).join('\n').slice(-k.memos):'';
+  const memos=k.memos?[w.free||'',...w.log.map(l=>(l.q?'問: '+l.q+'\n':'')+l.a)].join('\n').trim().slice(-k.memos):'';
   return [k.role,
     part('言葉',w.word),part('やりたいこと',w.aim),part('相談したいこと',ask),
     part(kind===1?'比べる案':'いまの形',(kind===1?drafts:drafts.slice(-1)).join('\n')),
@@ -184,13 +199,55 @@ function polish(id,w){
 /* 画面 */
 function take(inputId){const t=$(inputId),v=t.value.trim();if(v){t.value='';}return v}
 function addWord(word){const id='w'+uid();words[id]={word,stage:0,sleeping:false,parts:[],log:[],drafts:[],created:Date.now(),updated:Date.now()};save();return id}
+/* 単語をユニットに引き上げる道具 */
+const VERBS=['眠る','謝る','溶ける','並ぶ','逃げる','待つ','挨拶する','こぼれる','数える','笑う','磨かれる','落とし物になる'];
+const PLACES=['改札','冷蔵庫','屋上','待合室','コンビニ','湯船','踏切','体育館','引き出し','エレベーター'];
+const FRAMES=['{w}に＿','{w}を＿','＿の{w}','{w}する＿','{w}が＿している','ありがとう{w}','まだ{w}','＿だよ{w}'];
+function draw(id,w){
+  const own=Object.entries(words).filter(([k])=>k!==id).flatMap(([,x])=>[x.word,...x.parts]);
+  const one=list=>list[Math.floor(Math.random()*list.length)];
+  pairs={id,list:[one(VERBS),one(PLACES),one(own.length?own:PLACES.concat(VERBS))]};render();
+}
+function lift(id,w){
+  const add=()=>{const v=take('unit');if(v&&!w.parts.includes(v))change(id,x=>x.parts.push(v))};
+  return el('section',{},
+    el('h2',{},'ユニットに引き上げる道具'),
+    el('p',{class:'sub'},'型を押すと下の欄に入ります。＿を自由に埋めてください。'),
+    el('div',{class:'row'},...FRAMES.map(f=>{const t=f.replace('{w}',w.word);return el('button',{class:'chip',onclick:()=>{$('unit').value=t;$('unit').focus()}},t)})),
+    el('div',{class:'row mt'},el('button',{onclick:()=>draw(id,w)},pairs?.id===id?'くじを引き直す':'掛け合わせのくじを引く')),
+    pairs?.id===id&&el('div',{class:'item poem'},pairs.list.map(x=>w.word+' × '+x).join('\n')),
+    el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();add()}},el('input',{id:'unit',class:'grow',placeholder:'できた形を書く','aria-label':'できたユニット'}),el('button',{},'材料に残す')),
+    w.stage===0&&w.parts.length>0&&el('div',{class:'row mt'},...w.parts.map(p=>el('button',{class:'chip','aria-label':p+'を外す',onclick:()=>change(id,x=>x.parts=x.parts.filter(y=>y!==p))},p+' ×'))));
+}
+function levelSwitch(id,w){
+  return el('div',{class:'row',style:'margin-top:14px'},el('span',{class:'sub'},'この思いつきは'),
+    ...[['word','単語'],['unit','ユニット']].map(([v,name])=>el('button',{class:level(w)===v?'primary':'','aria-pressed':String(level(w)===v),onclick:()=>change(id,x=>{x.level=v;x.skip=0})},name)));
+}
+function startTimer(){
+  if(timer){clearInterval(timer);timer=null;render();return}
+  const end=Date.now()+180000;$('free').focus();
+  timer=setInterval(()=>{const left=Math.ceil((end-Date.now())/1000),b=$('timer');
+    if(left<=0){clearInterval(timer);timer=null;say('3分たちました。');render();return}
+    if(b)b.textContent='止める（残り'+Math.floor(left/60)+':'+String(left%60).padStart(2,'0')+'）'},250);
+}
+function myQuestions(){
+  const qs=settings.qs||[],names=['どの段階でも',...STAGES];
+  return [el('h2',{},'自分の問い'),
+    el('p',{class:'sub'},'足した問いは、定番より先に出ます。{w} と書くと、その言葉に置き換わります。'),
+    el('form',{onsubmit:e=>{e.preventDefault();const v=take('myq');if(!v)return;(settings.qs||=[]).push({id:uid(),stage:Number($('myqstage').value),text:v});save();render();say('問いを足しました。')}},
+      el('input',{id:'myq',placeholder:'例：「{w}」を子どもに説明するなら？','aria-label':'足したい問い'}),
+      el('div',{class:'row mt'},el('select',{id:'myqstage',class:'grow','aria-label':'問いを出す段階'},...names.map((n,i)=>el('option',{value:String(i-1)},n))),el('button',{},'問いを足す'))),
+    ...qs.map(q=>el('div',{class:'item'},el('div',{class:'sub'},names[q.stage+1]),q.text,
+      el('div',{},el('button',{class:'link',onclick:()=>{if(confirmDel!==q.id){confirmDel=q.id;render();return}settings.qs=settings.qs.filter(y=>y.id!==q.id);save();render()}},confirmDel===q.id?'もう一度押すと消えます':'消す'))))];
+}
+
 function home(){
   const all=Object.entries(words).sort((a,b)=>b[1].updated-a[1].updated);
   const active=all.filter(([,w])=>!w.sleeping&&w.stage<4),sleep=all.filter(([,w])=>w.sleeping&&w.stage<4),done=all.filter(([,w])=>w.stage===4);
   const folder=([id,w])=>el('button',{class:'folder',onclick:()=>location.hash=id},
     el('span',{class:'tab'+(w.stage===4?' done':'')},w.stage===4?'完成':STAGES[w.stage]),
     el('span',{class:'word'},w.word),
-    el('span',{class:'sub'},w.stage===4?([...w.drafts].reverse().find(d=>d.mark==='○')||w.drafts.at(-1))?.text||'':'次：'+question(w)));
+    el('span',{class:'sub'},w.stage===4?([...w.drafts].reverse().find(d=>d.mark==='○')||w.drafts.at(-1))?.text||'':w.stage===0?'次：思いつくままに広げる':'次：'+question(w)));
   return [el('h1',{},'歌帖'),
     el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('newword');if(v)location.hash=addWord(v)}},
       el('input',{id:'newword',class:'grow',placeholder:'見つけた言葉','aria-label':'見つけた言葉',maxlength:'80'}),el('button',{class:'primary'},'フォルダを作る')),
@@ -201,6 +258,7 @@ function home(){
     ...Array.from({length:Math.max(0,3-active.length)},()=>el('button',{class:'folder empty',onclick:()=>$('newword').focus()},'空き：歩いて見つけた言葉を入れる')),
     sleep.length>0&&el('h2',{},'寝かせ中'),...sleep.map(folder),
     done.length>0&&el('h2',{},'完成'),...done.map(folder),
+    ...myQuestions(),
     el('h2',{},'自分の判断基準'),
     el('textarea',{id:'crit',rows:'6','aria-label':'判断基準',onchange:e=>{settings.criteria=e.target.value;save()}},settings.criteria),
     el('p',{class:'sub'},'壁打ち用の文に一緒に入ります。'),
@@ -215,18 +273,39 @@ function home(){
 function detail(id,w){
   const q=question(w),hint=!w.sleeping&&readyNext(w);
   const answer=()=>{const v=take('ans');if(!v)return;change(id,x=>{x.log.push({id:uid(),t:Date.now(),q,a:v});x.aiQ=null;x.skip=0})};
-  return [el('button',{class:'link',onclick:()=>location.hash=''},'← 一覧へ'),
+  const top=[el('button',{class:'link',onclick:()=>location.hash=''},'← 一覧へ'),
     el('h1',{},w.word),
-    el('div',{class:'stages'},...STAGES.map((s,i)=>el('button',{'aria-current':i===w.stage?'step':false,onclick:()=>change(id,x=>{x.stage=i;x.skip=0;x.aiQ=null;x.sleeping=false})},s))),
-    w.stage===3&&polish(id,w),
-    el('section',{class:'ask'},
+    el('div',{class:'stages'},...STAGES.map((s,i)=>el('button',{'aria-current':i===w.stage?'step':false,onclick:()=>change(id,x=>{x.stage=i;x.skip=0;x.aiQ=null;x.sleeping=false})},s))),];
+  const foot=[el('div',{class:'row',style:'margin-top:32px'},
+      w.stage<4&&el('button',{onclick:()=>change(id,x=>x.sleeping=!x.sleeping)},w.sleeping?'起こす':'この言葉を寝かせる'),
+      el('button',{class:'link',onclick:()=>{if(confirmDel!==id){confirmDel=id;render();return}delete words[id];save();location.hash=''}},confirmDel===id?'もう一度押すとフォルダごと消えます':'フォルダを削除'))];
+  const askCard=el('section',{class:'ask'},
       el('p',{class:'sub'},'次にやること：'+TODO[w.stage]),
       el('p',{class:'q'},q),
       el('textarea',{id:'ans',rows:'3',placeholder:'思ったことをそのまま','aria-label':'問いへの答え'}),
       el('div',{class:'row mt'},el('button',{class:'primary',onclick:answer},'答えを残す'),
-        el('button',{onclick:()=>change(id,x=>{x.aiQ=null;x.skip=(x.skip||0)+1})},'別の問い'))),
-    hint&&el('div',{class:'item'},hint,el('div',{class:'mt'},el('button',{onclick:()=>change(id,x=>{x.stage++;x.skip=0;x.aiQ=null})},w.stage===3?'完成にする':`「${STAGES[w.stage+1]}」へ進む`))),
-
+        el('button',{onclick:()=>change(id,x=>{x.aiQ=null;x.skip=(x.skip||0)+1})},'別の問い')));
+  const hintCard=hint&&el('div',{class:'item'},hint,el('div',{class:'mt'},el('button',{onclick:()=>change(id,x=>{x.stage++;x.skip=0;x.aiQ=null})},w.stage===3?'完成にする':`「${STAGES[w.stage+1]}」へ進む`)));
+  if(w.stage===0)return [...top,levelSwitch(id,w),
+    el('h2',{},'発散する場所'),
+    el('textarea',{id:'free',rows:'12',placeholder:'文にしなくていい。浮かんだ順に、どんどん書く','aria-label':'発散する場所',oninput:e=>{w.free=e.target.value;w.updated=Date.now();save()}},w.free||''),
+    el('div',{class:'row mt'},el('button',{id:'timer',onclick:startTimer},timer?'止める':'3分だけ止めずに書く')),
+    level(w)==='word'&&lift(id,w),
+    el('h2',{},'簡単なメモ'),
+    el('form',{class:'row',onsubmit:e=>{e.preventDefault();const v=take('memo');if(v)change(id,x=>x.log.push({id:uid(),t:Date.now(),q:'',a:v}))}},
+      el('input',{id:'memo',class:'grow',placeholder:'ひとことメモ','aria-label':'簡単なメモ'}),el('button',{},'残す')),
+    ...[...w.log].reverse().map(l=>el('div',{class:'item'},el('div',{class:'sub'},new Date(l.t).toLocaleDateString('ja-JP')+(l.q?'　'+l.q:'')),l.a,
+      el('div',{},el('button',{class:'link',onclick:()=>{if(confirmDel!==l.id){confirmDel=l.id;render();return}change(id,x=>x.log=x.log.filter(y=>y.id!==l.id))}},confirmDel===l.id?'もう一度押すと消えます':'消す')))),
+    el('div',{class:'row',style:'margin-top:24px'},el('button',{'aria-expanded':String(showQ),onclick:()=>{showQ=!showQ;render()}},showQ?'問いを隠す':'問いを出す')),
+    showQ&&askCard,hintCard,...foot];
+  return [...top,
+    w.stage===1&&levelSwitch(id,w),
+    w.stage===3&&polish(id,w),
+    askCard,hintCard,
+    w.stage===1&&level(w)==='unit'&&el('section',{},el('h2',{},'どう成立させる？'),
+      el('div',{class:'row'},...WAYS.map(([name])=>el('button',{class:w.way===name?'primary':'','aria-pressed':String(w.way===name),onclick:()=>change(id,x=>{x.way=x.way===name?'':name;x.skip=0})},name))),
+      el('p',{class:'sub'},WAYS.find(x=>x[0]===w.way)?.[1]||'選ぶと、問いがその方向に変わります。')),
+    w.stage===1&&level(w)==='word'&&lift(id,w),
     el('h2',{},'材料'),
     el('div',{class:'row'},...w.parts.map(p=>el('button',{class:'chip','aria-label':p+'を外す',onclick:()=>change(id,x=>x.parts=x.parts.filter(y=>y!==p))},p+' ×'))),
     el('form',{class:'row mt',onsubmit:e=>{e.preventDefault();const v=take('part');if(v&&!w.parts.includes(v))change(id,x=>x.parts.push(v))}},
@@ -259,9 +338,7 @@ function detail(id,w){
     ...[...w.log].reverse().map(l=>el('div',{class:'item'},el('div',{class:'sub'},new Date(l.t).toLocaleDateString('ja-JP')+(l.q?'　'+l.q:'')),l.a,
       el('div',{},el('button',{class:'link',onclick:()=>{if(confirmDel!==l.id){confirmDel=l.id;render();return}change(id,x=>x.log=x.log.filter(y=>y.id!==l.id))}},confirmDel===l.id?'もう一度押すと消えます':'消す')))),
 
-    el('div',{class:'row',style:'margin-top:32px'},
-      w.stage<4&&el('button',{onclick:()=>change(id,x=>x.sleeping=!x.sleeping)},w.sleeping?'起こす':'この言葉を寝かせる'),
-      el('button',{class:'link',onclick:()=>{if(confirmDel!==id){confirmDel=id;render();return}delete words[id];save();location.hash=''}},confirmDel===id?'もう一度押すとフォルダごと消えます':'フォルダを削除'))];
+    ...foot];
 }
 
 let shown=null,carry={};
@@ -269,7 +346,7 @@ function render(){
   if(!ready)return;
   const id=location.hash.slice(1),key=words[id]?id:'';
   const focus=document.activeElement?.id;
-  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;say('')}
+  if(shown===key)document.querySelectorAll('#app textarea,#app input').forEach(e=>{if(e.id!=='crit'&&e.type!=='file')carry[e.id]=e.value});else if(shown!==null){carry={};confirmDel='';sel={};picking=false;showQ=false;pairs=null;clearInterval(timer);timer=null;say('')}
   shown=key;
   $('app').replaceChildren(...(key?detail(key,words[key]):home()).filter(Boolean));
   for(const[k,v]of Object.entries(carry))if($(k))$(k).value=v;
